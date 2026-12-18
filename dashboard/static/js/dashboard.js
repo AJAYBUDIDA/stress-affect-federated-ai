@@ -5,6 +5,9 @@
 
 document.addEventListener("DOMContentLoaded", function () {
     // Simulation state variables
+    let allWindowsMeta = [];
+    let replayQueue = [];
+    let queuePosition = 0;
     let currentWindowIndex = 0;
     let totalWindows = 0; // Initialized dynamically after fetching /api/simulation/windows
     let isReplaying = false;
@@ -19,6 +22,7 @@ document.addEventListener("DOMContentLoaded", function () {
     let shapChart = null;
 
     // DOM Elements
+    const simReplayMode = document.getElementById("sim-replay-mode");
     const btnToggleSim = document.getElementById("btn-toggle-sim");
     const btnNextStep = document.getElementById("btn-next-step");
     const btnResetSim = document.getElementById("btn-reset-sim");
@@ -49,6 +53,9 @@ document.addEventListener("DOMContentLoaded", function () {
     const xaiSampleTrue = document.getElementById("xai-sample-true");
     const xaiSamplePred = document.getElementById("xai-sample-pred");
     const xaiSampleConf = document.getElementById("xai-sample-conf");
+    const xaiTheoryOverview = document.getElementById("xai-theory-overview");
+    const xaiTheoryReasoning = document.getElementById("xai-theory-reasoning");
+    const xaiMismatchBox = document.getElementById("xai-mismatch-box");
     const xaiSummaryText = document.getElementById("xai-summary-text");
     const xaiPosHeading = document.getElementById("xai-pos-heading");
     const xaiNegHeading = document.getElementById("xai-neg-heading");
@@ -91,12 +98,22 @@ document.addEventListener("DOMContentLoaded", function () {
     // Fetch initial dataset, performance metrics, and XAI information
     fetchPerformanceMetrics();
     fetchSimulationWindowsCount().then(() => {
+        buildReplayQueue(simReplayMode ? simReplayMode.value : "balanced");
         updateStatusLabel();
-        fetchAndDisplayPrediction(0);
+        fetchAndDisplayPrediction(currentWindowIndex);
     });
     fetchXAIImportance();
 
     // Event Listeners for Simulation Controls
+    if (simReplayMode) {
+        simReplayMode.addEventListener("change", function () {
+            pauseSimulation();
+            evaluatedWindows.clear();
+            buildReplayQueue(this.value);
+            updateStatusLabel();
+            fetchAndDisplayPrediction(currentWindowIndex);
+        });
+    }
     if (btnToggleSim) {
         btnToggleSim.addEventListener("click", toggleSimulationReplay);
     }
@@ -256,7 +273,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function updateStatusLabel() {
         if (!simStatusLabel) return;
-        const winDisplay = totalWindows > 0 ? `Window ${currentWindowIndex + 1} / ${totalWindows}` : "Window 1 / --";
+        const queueTotal = replayQueue.length > 0 ? replayQueue.length : totalWindows;
+        const winDisplay = queueTotal > 0 ? `Step ${queuePosition + 1} / ${queueTotal}` : "Step 1 / --";
         if (isReplaying) {
             simStatusLabel.textContent = `Replaying · ${winDisplay}`;
             simStatusLabel.style.color = "#34d399";
@@ -266,10 +284,59 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
+    function buildReplayQueue(mode) {
+        if (!allWindowsMeta || allWindowsMeta.length === 0) {
+            replayQueue = [0];
+            queuePosition = 0;
+            currentWindowIndex = 0;
+            return;
+        }
+
+        if (mode === "sequential") {
+            replayQueue = allWindowsMeta.map(w => w.index);
+        } else if (mode === "stress" || mode === "amusement" || mode === "neutral") {
+            const targetLabel = mode.charAt(0).toUpperCase() + mode.slice(1);
+            const s17 = allWindowsMeta.filter(w => w.subject_id === "S17" && w.label_name === targetLabel).map(w => w.index);
+            const s16 = allWindowsMeta.filter(w => w.subject_id === "S16" && w.label_name === targetLabel).map(w => w.index);
+            replayQueue = [];
+            const maxLen = Math.max(s17.length, s16.length);
+            for (let i = 0; i < maxLen; i++) {
+                if (i < s17.length) replayQueue.push(s17[i]);
+                if (i < s16.length) replayQueue.push(s16[i]);
+            }
+        } else {
+            // Balanced interleaved replay across S17 and S16 Neutral / Stress / Amusement
+            const buckets = [
+                allWindowsMeta.filter(w => w.subject_id === "S17" && w.label_name === "Neutral").map(w => w.index),
+                allWindowsMeta.filter(w => w.subject_id === "S17" && w.label_name === "Stress").map(w => w.index),
+                allWindowsMeta.filter(w => w.subject_id === "S17" && w.label_name === "Amusement").map(w => w.index),
+                allWindowsMeta.filter(w => w.subject_id === "S16" && w.label_name === "Stress").map(w => w.index),
+                allWindowsMeta.filter(w => w.subject_id === "S16" && w.label_name === "Neutral").map(w => w.index),
+                allWindowsMeta.filter(w => w.subject_id === "S16" && w.label_name === "Amusement").map(w => w.index)
+            ];
+            replayQueue = [];
+            const maxLen = Math.max(...buckets.map(b => b.length));
+            for (let i = 0; i < maxLen; i++) {
+                buckets.forEach(bucket => {
+                    if (i < bucket.length) replayQueue.push(bucket[i]);
+                });
+            }
+        }
+
+        if (replayQueue.length === 0) {
+            replayQueue = [0];
+        }
+        queuePosition = 0;
+        currentWindowIndex = replayQueue[0];
+    }
+
     function fetchSimulationWindowsCount() {
         return fetch("/api/simulation/windows")
             .then(res => res.json())
             .then(data => {
+                if (data.windows) {
+                    allWindowsMeta = data.windows;
+                }
                 if (data.total_test_windows) {
                     totalWindows = data.total_test_windows;
                 }
@@ -309,17 +376,19 @@ document.addEventListener("DOMContentLoaded", function () {
     function resetSimulation() {
         pauseSimulation();
         evaluatedWindows.clear();
-        currentWindowIndex = 0;
+        queuePosition = 0;
+        currentWindowIndex = replayQueue.length > 0 ? replayQueue[0] : 0;
         updateStatusLabel();
-        fetchAndDisplayPrediction(0);
+        fetchAndDisplayPrediction(currentWindowIndex);
     }
 
     function stepNextWindow() {
-        if (!totalWindows || totalWindows <= 0) return;
-        currentWindowIndex = (currentWindowIndex + 1) % totalWindows;
-        if (currentWindowIndex === 0 && evaluatedWindows.size >= totalWindows) {
+        if (!replayQueue || replayQueue.length === 0) return;
+        queuePosition = (queuePosition + 1) % replayQueue.length;
+        if (queuePosition === 0 && evaluatedWindows.size >= replayQueue.length) {
             evaluatedWindows.clear();
         }
+        currentWindowIndex = replayQueue[queuePosition];
         updateStatusLabel();
         fetchAndDisplayPrediction(currentWindowIndex);
     }
@@ -465,10 +534,11 @@ document.addEventListener("DOMContentLoaded", function () {
         const records = Array.from(evaluatedWindows.values());
         const fl = computeClassificationMetrics(records, "flPred");
         const cent = computeClassificationMetrics(records, "centPred");
-        const totalLabel = totalWindows > 0 ? totalWindows : 895;
+        const totalLabel = replayQueue.length > 0 ? replayQueue.length : (totalWindows > 0 ? totalWindows : 895);
+        const flCorrectCount = records.filter(r => r.flPred === r.trueLabel).length;
 
         if (perfLiveCount) {
-            perfLiveCount.textContent = `Live Replay: ${records.length} / ${totalLabel} windows evaluated`;
+            perfLiveCount.textContent = `Live Replay: ${records.length} / ${totalLabel} windows evaluated (FedAvg Correct: ${flCorrectCount} / ${records.length})`;
         }
         if (perfLastVerdict && latestData) {
             const flOk = latestData.predicted_label === latestData.true_label;
@@ -580,6 +650,19 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         if (xaiSampleConf) xaiSampleConf.textContent = `${Number(data.prediction_confidence).toFixed(1)}%`;
         if (xaiSummaryText) xaiSummaryText.textContent = xai.summary || "";
+
+        if (xai.human_theory) {
+            if (xaiTheoryOverview) xaiTheoryOverview.textContent = xai.human_theory.state_overview || "";
+            if (xaiTheoryReasoning) xaiTheoryReasoning.textContent = xai.human_theory.physiological_reasoning || "";
+            if (xaiMismatchBox) {
+                if (xai.human_theory.mismatch_note) {
+                    xaiMismatchBox.textContent = xai.human_theory.mismatch_note;
+                    xaiMismatchBox.style.display = "block";
+                } else {
+                    xaiMismatchBox.style.display = "none";
+                }
+            }
+        }
 
         if (xaiPosHeading) {
             xaiPosHeading.textContent = `+ Positive Drivers (Increases ${data.predicted_label} Probability)`;

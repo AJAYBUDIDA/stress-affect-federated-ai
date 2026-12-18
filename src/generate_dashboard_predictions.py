@@ -43,6 +43,26 @@ STAT_LABELS = {
     "max": "Max"
 }
 
+SIGNAL_THEORY = {
+    "eda": "Electrodermal activity (skin conductance) directly reflects sweat-gland activation controlled by the sympathetic nervous system ('fight-or-flight' arousal).",
+    "hr": "Heart rate captures autonomic cardiovascular arousal—stress typically elevates or destabilizes heart rate, while calm states stay steady.",
+    "bvp": "Blood Volume Pulse reflects peripheral blood-flow pulse amplitude tied to sympathetic/parasympathetic balance.",
+    "ecg": "Chest ECG waveform variability captures beat-to-beat cardiac rhythm and autonomic nervous system load.",
+    "temp": "Peripheral skin temperature shifts with blood-vessel constriction (stress) or relaxation/vasodilation (calm or amusement).",
+    "resp": "Respiration depth and rhythm shift noticeably during acute stress, deep breathing, or laughter.",
+    "emg": "Skeletal muscle electrical activity (EMG) reflects physical tension or expressive facial/upper-body muscle engagement.",
+    "acc_x": "Body posture and directional movement along the X-axis help separate restless/expressive states from still resting baselines.",
+    "acc_y": "Directional movement along the Y-axis captures upper-body or wrist posture shifts.",
+    "acc_z": "Z-axis acceleration reflects torso/wrist orientation and physical motion intensity.",
+    "acc_mag": "Overall motion magnitude measures total physical restlessness or expressive movement during the 5-second window."
+}
+
+STATE_THEORY = {
+    "Stress": "Physiological Stress State: Driven by sympathetic nervous system activation (heightened arousal, altered sweat/EDA, cardiac rhythm, thermal shift, or tense posture).",
+    "Amusement": "Positive Affect (Amusement): Reflects relaxed/engaged parasympathetic & expressive patterns (warmer skin temperature, expressive motion/breathing, lower tension).",
+    "Neutral": "Baseline Neutral State: Reflects calm homeostasis with steady resting cardiac, electrodermal, thermal, and posture measurements."
+}
+
 
 def describe_feature(feature_name):
     """Converts a raw WESAD feature identifier into a readable physiological label."""
@@ -52,6 +72,47 @@ def describe_feature(feature_name):
     signal_key = "_".join(parts[1:-1])
     signal = SIGNAL_LABELS.get(signal_key, signal_key.upper())
     return f"{location} {signal} ({stat})".strip()
+
+
+def get_signal_key(feature_name):
+    parts = feature_name.split("_")
+    return "_".join(parts[1:-1])
+
+
+def build_human_theory(pred_label, true_label, subject_id, confidence_pct, pos_contribs, neg_contribs):
+    """Creates a plain-English physiological & AI theory explanation for human readers."""
+    state_desc = STATE_THEORY.get(pred_label, "")
+    seen_signals = set()
+    sensor_reasons = []
+    for item in pos_contribs:
+        sig_key = get_signal_key(item["feature"])
+        if sig_key in seen_signals:
+            continue
+        seen_signals.add(sig_key)
+        theory = SIGNAL_THEORY.get(sig_key)
+        if theory:
+            sensor_reasons.append(f"{describe_feature(item['feature'])}: {theory}")
+        if len(sensor_reasons) >= 2:
+            break
+
+    reasons_text = " ".join(sensor_reasons) if sensor_reasons else (
+        "Combined multi-sensor patterns pushed the model toward this affect state."
+    )
+
+    mismatch_note = ""
+    if pred_label != true_label:
+        mismatch_note = (
+            f"Why True={true_label} vs Predicted={pred_label}? Subject {subject_id} was completely held out "
+            f"during training (unseen person). Because baseline skin temperature, heart rate, and posture differ "
+            f"from person to person, {subject_id}'s {true_label} baseline features in this window overlapped with "
+            f"the {pred_label} profile learned from training subjects S2–S15."
+        )
+
+    return {
+        "state_overview": state_desc,
+        "physiological_reasoning": f"At {confidence_pct:.1f}% confidence, the top sensor signals influencing this {pred_label} decision are: {reasons_text}",
+        "mismatch_note": mismatch_note
+    }
 
 
 def build_explanation_summary(pred_label, confidence_pct, pos_contribs, neg_contribs):
@@ -196,6 +257,10 @@ def generate_dashboard_predictions():
         explanation_summary = build_explanation_summary(
             pred_label_name, pred_confidence_pct, pos_contribs, neg_contribs
         )
+        human_theory = build_human_theory(
+            pred_label_name, str(row['label_name']), str(row['subject_id']),
+            pred_confidence_pct, pos_contribs, neg_contribs
+        )
 
         # Extract actual sensor metrics from dataset row
         sensor_display = {
@@ -234,7 +299,8 @@ def generate_dashboard_predictions():
                 "explained_class": pred_label_name,
                 "top_positive_features": pos_contribs,
                 "top_negative_features": neg_contribs,
-                "summary": explanation_summary
+                "summary": explanation_summary,
+                "human_theory": human_theory
             }
         }
         predictions_list.append(entry)

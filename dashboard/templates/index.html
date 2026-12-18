@@ -69,6 +69,13 @@
                         <p class="section-desc">Replaying synchronized 5-second WESAD test windows (Subjects S16, S17) through FedAvg Global Model</p>
                     </div>
                     <div class="controls-group">
+                        <select id="sim-replay-mode" class="sim-select" title="Select simulation replay order or affect state">
+                            <option value="balanced">Balanced Replay (Neutral / Stress / Amusement)</option>
+                            <option value="stress">Stress Windows Only</option>
+                            <option value="amusement">Amusement Windows Only</option>
+                            <option value="neutral">Neutral Windows Only</option>
+                            <option value="sequential">Raw Sequential (S16 → S17)</option>
+                        </select>
                         <button id="btn-toggle-sim" class="btn btn-primary">▶ Start Simulation Replay</button>
                         <button id="btn-next-step" class="btn btn-secondary">⏭ Next Window</button>
                         <button id="btn-reset-sim" class="btn btn-secondary">↺ Reset</button>
@@ -223,6 +230,12 @@
                             <span>Predicted: <strong id="xai-sample-pred">--</strong></span>
                             <span>Confidence: <strong id="xai-sample-conf">--</strong></span>
                         </div>
+                        <div class="xai-theory-box">
+                            <div class="xai-theory-title">🩺 Human &amp; Physiological Explanation (Why This State?)</div>
+                            <p id="xai-theory-overview" style="margin-bottom: 6px; font-weight: 600;"></p>
+                            <p id="xai-theory-reasoning"></p>
+                        </div>
+                        <div id="xai-mismatch-box" class="xai-mismatch-box" style="display: none;"></div>
                         <div id="xai-summary-text" class="xai-summary-box">
                             Loading SHAP explanation for the active simulation window...
                         </div>
@@ -383,6 +396,36 @@
                     <div class="plot-container">
                         <h3>Federated Model Confusion Matrix</h3>
                         <img src="/results/plots/federated_confusion_matrix.png" alt="Federated Confusion Matrix" class="img-plot mt-10">
+                    </div>
+                </div>
+
+                <!-- Plain-English Metrics & Theory Guide for Viva/Explanation -->
+                <div class="mt-25">
+                    <h3>Plain-English Metrics &amp; Theory Guide (For Explanation)</h3>
+                    <div class="viva-guide-grid">
+                        <div class="viva-card">
+                            <h4>📊 What Each Metric Means</h4>
+                            <ul>
+                                <li><strong>Test Accuracy (58.10% vs 47.37%):</strong> Percentage of unseen 5-second windows where the AI predicted the exact right state.</li>
+                                <li><strong>Macro Precision (0.6154):</strong> When the model predicts Stress (or Amusement/Neutral), how often it is actually right (fewer false alarms).</li>
+                                <li><strong>Macro Recall (0.6067):</strong> Out of all true Stress, Neutral, and Amusement moments, how many the model successfully detected.</li>
+                                <li><strong>Macro F1 (0.5638) &amp; Weighted F1 (0.6105):</strong> Combined Precision–Recall balance; Macro treats all 3 classes equally even though Amusement is smaller (16.75%).</li>
+                            </ul>
+                        </div>
+                        <div class="viva-card">
+                            <h4>🌐 Why FedAvg Beats Centralized</h4>
+                            <p>
+                                In <strong>Centralized</strong> training, one model trains on all 13 training subjects together and tends to overfit to dominant individuals' personal baselines, dropping to <strong>47.37%</strong> on unseen subjects S16 &amp; S17.<br><br>
+                                In <strong>Federated Learning (FedAvg)</strong>, 3 client groups train locally and only share weights over 5 rounds. Averaging across distinct subject groups acts as natural cross-subject regularization, lifting unseen-subject accuracy to <strong>58.10% (+10.73%)</strong> while keeping raw health data 100% private.
+                            </p>
+                        </div>
+                        <div class="viva-card">
+                            <h4>🧠 How to Explain SHAP &amp; Confusion Matrix</h4>
+                            <p>
+                                <strong>Confusion Matrix (895 unseen windows):</strong> FedAvg correctly identifies <strong>235 Neutral</strong>, <strong>193 Stress</strong>, and <strong>92 Amusement</strong> windows (520 / 895 = 58.10%).<br><br>
+                                <strong>SHAP Values:</strong> Positive (<code>+</code>) SHAP values show sensors pushing the AI toward the predicted state; negative (<code>-</code>) values show sensors pulling against it. Differences on unseen S16 happen because each person has unique resting temperature/HR baselines.
+                            </p>
+                        </div>
                     </div>
                 </div>
             </section>
