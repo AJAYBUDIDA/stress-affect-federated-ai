@@ -51,6 +51,13 @@ def serve_plot(filename):
     return send_from_directory(plots_dir, filename)
 
 
+@app.route("/results/xai/<filename>")
+def serve_xai_asset(filename):
+    """Serves generated SHAP XAI images and artifacts."""
+    xai_dir = os.path.join(BASE_DIR, "results", "xai")
+    return send_from_directory(xai_dir, filename)
+
+
 @app.route("/api/summary")
 def get_summary():
     """Returns overview metadata & dataset information."""
@@ -139,9 +146,14 @@ def get_xai_importance():
     with open(csv_path, 'r', encoding='utf-8') as f:
         reader = csv.DictReader(f)
         for row in reader:
+            feat_name = row.get("feature_name") or row.get("feature")
+            shap_val = row.get("mean_absolute_shap_value") or row.get("mean_abs_shap")
+            if feat_name is None or shap_val is None:
+                continue
             features_list.append({
-                "feature": row["feature"],
-                "mean_abs_shap": float(row["mean_abs_shap"])
+                "feature": feat_name,
+                "mean_abs_shap": float(shap_val),
+                "rank": int(row["rank"]) if row.get("rank") else len(features_list) + 1
             })
 
     return jsonify(features_list[:15])

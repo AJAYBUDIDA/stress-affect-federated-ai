@@ -71,7 +71,8 @@
                     <div class="controls-group">
                         <button id="btn-toggle-sim" class="btn btn-primary">▶ Start Simulation Replay</button>
                         <button id="btn-next-step" class="btn btn-secondary">⏭ Next Window</button>
-                        <span id="sim-status-label" class="status-indicator">Paused</span>
+                        <button id="btn-reset-sim" class="btn btn-secondary">↺ Reset</button>
+                        <span id="sim-status-label" class="status-indicator">Paused (Window 1 / --)</span>
                     </div>
                 </div>
 
@@ -200,10 +201,10 @@
             <section id="xai" class="section-card mt-25">
                 <div class="card-header">
                     <div>
-                        <h2>Explainable AI (SHAP Feature Importance & Attribution)</h2>
-                        <p class="section-desc">Game-theoretic Shapley attributions explaining model decisions</p>
+                        <h2>Explainable AI (SHAP Feature Importance & Live Attribution)</h2>
+                        <p class="section-desc">Game-theoretic Shapley attributions explaining both global feature importance and each simulated window's prediction</p>
                     </div>
-                    <span class="badge badge-info">SHAP Kernel Explainer</span>
+                    <span class="badge badge-info" id="xai-explainer-badge">SHAP GradientExplainer (Live)</span>
                 </div>
                 <div class="grid-2 mt-20">
                     <!-- Global Feature Importance Chart -->
@@ -216,16 +217,19 @@
 
                     <!-- Local Explanation Card -->
                     <div class="xai-local-box">
-                        <h3>Sample Local Explanation (Subject S16 Window)</h3>
+                        <h3>Live Local Explanation (<span id="xai-window-label">Current Window</span>)</h3>
                         <div class="sample-info-bar">
                             <span>True: <strong id="xai-sample-true">--</strong></span>
                             <span>Predicted: <strong id="xai-sample-pred">--</strong></span>
                             <span>Confidence: <strong id="xai-sample-conf">--</strong></span>
                         </div>
-                        <h4 class="mt-15 pos-heading">+ Positive Attributions (Increases Stress Prediction)</h4>
+                        <div id="xai-summary-text" class="xai-summary-box">
+                            Loading SHAP explanation for the active simulation window...
+                        </div>
+                        <h4 id="xai-pos-heading" class="mt-15 pos-heading">+ Positive Drivers (Increases Predicted Class)</h4>
                         <ul id="xai-pos-list" class="attrib-list pos-list"></ul>
 
-                        <h4 class="mt-15 neg-heading">- Negative Attributions (Decreases Stress Prediction)</h4>
+                        <h4 id="xai-neg-heading" class="mt-15 neg-heading">- Negative Drivers (Decreases Predicted Class)</h4>
                         <ul id="xai-neg-list" class="attrib-list neg-list"></ul>
                     </div>
                 </div>
@@ -294,32 +298,38 @@
                 <div class="card-header">
                     <div>
                         <h2>Empirical Model Performance: Centralized Baseline vs. Federated Learning</h2>
-                        <p class="section-desc">Evaluated strictly on unseen test subjects S16 and S17 (895 test samples)</p>
+                        <p class="section-desc">Live simulation replay metrics update dynamically per window alongside the full 895-window benchmark (S16, S17)</p>
                     </div>
-                    <span class="badge badge-warning">Actual Saved Results</span>
+                    <span class="badge badge-warning" id="perf-mode-badge">Live Replay + Saved Benchmark</span>
                 </div>
 
-                <!-- Metric Cards Row -->
+                <!-- Live Replay Progress Banner -->
+                <div class="live-replay-banner mt-15">
+                    <span>📡 <strong id="perf-live-count">Live Replay: 0 / 895 windows evaluated</strong></span>
+                    <span id="perf-last-window-verdict">Current Window: --</span>
+                </div>
+
+                <!-- Metric Cards Row (Updates Live During Simulation) -->
                 <div class="grid-4 mt-20">
                     <div class="metric-summary-card">
-                        <span class="metric-card-label">Test Accuracy</span>
-                        <span class="metric-card-val text-success" id="perf-accuracy">58.10%</span>
-                        <span class="metric-card-sub">Baseline: 47.37% (+10.73%)</span>
+                        <span class="metric-card-label">Live FedAvg Accuracy</span>
+                        <span class="metric-card-val text-success" id="perf-accuracy">--</span>
+                        <span class="metric-card-sub" id="perf-accuracy-sub">Full Test Benchmark: 58.10% vs 47.37%</span>
                     </div>
                     <div class="metric-summary-card">
-                        <span class="metric-card-label">Macro Precision</span>
-                        <span class="metric-card-val text-success" id="perf-precision">0.6154</span>
-                        <span class="metric-card-sub">Baseline: 0.4541 (+0.1613)</span>
+                        <span class="metric-card-label">Live Macro Precision</span>
+                        <span class="metric-card-val text-success" id="perf-precision">--</span>
+                        <span class="metric-card-sub" id="perf-precision-sub">Full Test Benchmark: 0.6154 vs 0.4541</span>
                     </div>
                     <div class="metric-summary-card">
-                        <span class="metric-card-label">Macro Recall</span>
-                        <span class="metric-card-val text-success" id="perf-recall">0.6067</span>
-                        <span class="metric-card-sub">Baseline: 0.4008 (+0.2059)</span>
+                        <span class="metric-card-label">Live Macro Recall</span>
+                        <span class="metric-card-val text-success" id="perf-recall">--</span>
+                        <span class="metric-card-sub" id="perf-recall-sub">Full Test Benchmark: 0.6067 vs 0.4008</span>
                     </div>
                     <div class="metric-summary-card">
-                        <span class="metric-card-label">Macro F1-Score</span>
-                        <span class="metric-card-val text-success" id="perf-f1">0.5638</span>
-                        <span class="metric-card-sub">Baseline: 0.3958 (+0.1680)</span>
+                        <span class="metric-card-label">Live Macro F1-Score</span>
+                        <span class="metric-card-val text-success" id="perf-f1">--</span>
+                        <span class="metric-card-sub" id="perf-f1-sub">Full Test Benchmark: 0.5638 vs 0.3958</span>
                     </div>
                 </div>
 
@@ -331,35 +341,41 @@
                             <thead>
                                 <tr>
                                     <th>Evaluation Metric</th>
-                                    <th>Centralized Baseline</th>
-                                    <th>Federated Learning (FedAvg)</th>
+                                    <th>Centralized (Live)</th>
+                                    <th>FedAvg (Live)</th>
+                                    <th>Full Benchmark (895)</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
                                     <td><strong>Test Accuracy</strong></td>
-                                    <td>47.37%</td>
-                                    <td><strong class="text-success">58.10% (+10.73%)</strong></td>
+                                    <td id="tbl-live-cent-acc">--</td>
+                                    <td id="tbl-live-fl-acc">--</td>
+                                    <td id="tbl-full-acc">47.37% → <strong class="text-success">58.10%</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Macro Precision</strong></td>
-                                    <td>0.4541</td>
-                                    <td><strong class="text-success">0.6154 (+0.1613)</strong></td>
+                                    <td id="tbl-live-cent-prec">--</td>
+                                    <td id="tbl-live-fl-prec">--</td>
+                                    <td id="tbl-full-prec">0.4541 → <strong class="text-success">0.6154</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Macro Recall</strong></td>
-                                    <td>0.4008</td>
-                                    <td><strong class="text-success">0.6067 (+0.2059)</strong></td>
+                                    <td id="tbl-live-cent-rec">--</td>
+                                    <td id="tbl-live-fl-rec">--</td>
+                                    <td id="tbl-full-rec">0.4008 → <strong class="text-success">0.6067</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Macro F1-Score</strong></td>
-                                    <td>0.3958</td>
-                                    <td><strong class="text-success">0.5638 (+0.1680)</strong></td>
+                                    <td id="tbl-live-cent-f1m">--</td>
+                                    <td id="tbl-live-fl-f1m">--</td>
+                                    <td id="tbl-full-f1m">0.3958 → <strong class="text-success">0.5638</strong></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Weighted F1-Score</strong></td>
-                                    <td>0.5019</td>
-                                    <td><strong class="text-success">0.6105 (+0.1086)</strong></td>
+                                    <td id="tbl-live-cent-f1w">--</td>
+                                    <td id="tbl-live-fl-f1w">--</td>
+                                    <td id="tbl-full-f1w">0.5019 → <strong class="text-success">0.6105</strong></td>
                                 </tr>
                             </tbody>
                         </table>

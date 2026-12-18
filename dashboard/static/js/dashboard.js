@@ -11,6 +11,9 @@ document.addEventListener("DOMContentLoaded", function () {
     let replayTimer = null;
     const REPLAY_INTERVAL_MS = 2500; // 2.5 seconds per window
 
+    // Live replay evaluation history keyed by window_index
+    const evaluatedWindows = new Map();
+
     // Chart instances
     let confidenceChart = null;
     let shapChart = null;
@@ -18,6 +21,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // DOM Elements
     const btnToggleSim = document.getElementById("btn-toggle-sim");
     const btnNextStep = document.getElementById("btn-next-step");
+    const btnResetSim = document.getElementById("btn-reset-sim");
     const simStatusLabel = document.getElementById("sim-status-label");
 
     const simSubjectId = document.getElementById("sim-subject-id");
@@ -41,17 +45,44 @@ document.addEventListener("DOMContentLoaded", function () {
     const snsAccMag = document.getElementById("sns-acc-mag");
 
     // XAI DOM Elements
+    const xaiWindowLabel = document.getElementById("xai-window-label");
     const xaiSampleTrue = document.getElementById("xai-sample-true");
     const xaiSamplePred = document.getElementById("xai-sample-pred");
     const xaiSampleConf = document.getElementById("xai-sample-conf");
+    const xaiSummaryText = document.getElementById("xai-summary-text");
+    const xaiPosHeading = document.getElementById("xai-pos-heading");
+    const xaiNegHeading = document.getElementById("xai-neg-heading");
     const xaiPosList = document.getElementById("xai-pos-list");
     const xaiNegList = document.getElementById("xai-neg-list");
 
-    // Performance Summary Metric DOM Elements
+    // Performance Summary & Live Table DOM Elements
+    const perfLiveCount = document.getElementById("perf-live-count");
+    const perfLastVerdict = document.getElementById("perf-last-window-verdict");
     const perfAccuracy = document.getElementById("perf-accuracy");
     const perfPrecision = document.getElementById("perf-precision");
     const perfRecall = document.getElementById("perf-recall");
     const perfF1 = document.getElementById("perf-f1");
+    const perfAccuracySub = document.getElementById("perf-accuracy-sub");
+    const perfPrecisionSub = document.getElementById("perf-precision-sub");
+    const perfRecallSub = document.getElementById("perf-recall-sub");
+    const perfF1Sub = document.getElementById("perf-f1-sub");
+
+    const tblLiveCentAcc = document.getElementById("tbl-live-cent-acc");
+    const tblLiveFlAcc = document.getElementById("tbl-live-fl-acc");
+    const tblLiveCentPrec = document.getElementById("tbl-live-cent-prec");
+    const tblLiveFlPrec = document.getElementById("tbl-live-fl-prec");
+    const tblLiveCentRec = document.getElementById("tbl-live-cent-rec");
+    const tblLiveFlRec = document.getElementById("tbl-live-fl-rec");
+    const tblLiveCentF1m = document.getElementById("tbl-live-cent-f1m");
+    const tblLiveFlF1m = document.getElementById("tbl-live-fl-f1m");
+    const tblLiveCentF1w = document.getElementById("tbl-live-cent-f1w");
+    const tblLiveFlF1w = document.getElementById("tbl-live-fl-f1w");
+
+    const tblFullAcc = document.getElementById("tbl-full-acc");
+    const tblFullPrec = document.getElementById("tbl-full-prec");
+    const tblFullRec = document.getElementById("tbl-full-rec");
+    const tblFullF1m = document.getElementById("tbl-full-f1m");
+    const tblFullF1w = document.getElementById("tbl-full-f1w");
 
     // Initialize Charts
     initConfidenceChart();
@@ -60,11 +91,10 @@ document.addEventListener("DOMContentLoaded", function () {
     // Fetch initial dataset, performance metrics, and XAI information
     fetchPerformanceMetrics();
     fetchSimulationWindowsCount().then(() => {
-        // Run first initial prediction (Window 0) after totalWindows is dynamically initialized
+        updateStatusLabel();
         fetchAndDisplayPrediction(0);
     });
     fetchXAIImportance();
-    fetchXAISampleExplanation();
 
     // Event Listeners for Simulation Controls
     if (btnToggleSim) {
@@ -72,6 +102,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     if (btnNextStep) {
         btnNextStep.addEventListener("click", stepNextWindow);
+    }
+    if (btnResetSim) {
+        btnResetSim.addEventListener("click", resetSimulation);
     }
 
     // Controlled Sidebar Navigation Handler
@@ -203,15 +236,34 @@ document.addEventListener("DOMContentLoaded", function () {
         fetch("/api/performance/comparison")
             .then(res => res.json())
             .then(data => {
-                if (data.federated) {
+                if (data.federated && data.centralized) {
                     const fl = data.federated;
-                    if (perfAccuracy) perfAccuracy.textContent = fl.accuracy;
-                    if (perfPrecision) perfPrecision.textContent = fl.precision_macro;
-                    if (perfRecall) perfRecall.textContent = fl.recall_macro;
-                    if (perfF1) perfF1.textContent = fl.f1_macro;
+                    const cent = data.centralized;
+                    if (perfAccuracySub) perfAccuracySub.textContent = `Full Test Benchmark: ${fl.accuracy} vs ${cent.accuracy}`;
+                    if (perfPrecisionSub) perfPrecisionSub.textContent = `Full Test Benchmark: ${fl.precision_macro} vs ${cent.precision_macro}`;
+                    if (perfRecallSub) perfRecallSub.textContent = `Full Test Benchmark: ${fl.recall_macro} vs ${cent.recall_macro}`;
+                    if (perfF1Sub) perfF1Sub.textContent = `Full Test Benchmark: ${fl.f1_macro} vs ${cent.f1_macro}`;
+
+                    if (tblFullAcc) tblFullAcc.innerHTML = `${cent.accuracy} → <strong class="text-success">${fl.accuracy}</strong>`;
+                    if (tblFullPrec) tblFullPrec.innerHTML = `${cent.precision_macro} → <strong class="text-success">${fl.precision_macro}</strong>`;
+                    if (tblFullRec) tblFullRec.innerHTML = `${cent.recall_macro} → <strong class="text-success">${fl.recall_macro}</strong>`;
+                    if (tblFullF1m) tblFullF1m.innerHTML = `${cent.f1_macro} → <strong class="text-success">${fl.f1_macro}</strong>`;
+                    if (tblFullF1w) tblFullF1w.innerHTML = `${cent.f1_weighted} → <strong class="text-success">${fl.f1_weighted}</strong>`;
                 }
             })
             .catch(err => console.error("Error fetching performance metrics:", err));
+    }
+
+    function updateStatusLabel() {
+        if (!simStatusLabel) return;
+        const winDisplay = totalWindows > 0 ? `Window ${currentWindowIndex + 1} / ${totalWindows}` : "Window 1 / --";
+        if (isReplaying) {
+            simStatusLabel.textContent = `Replaying · ${winDisplay}`;
+            simStatusLabel.style.color = "#34d399";
+        } else {
+            simStatusLabel.textContent = `Paused · ${winDisplay}`;
+            simStatusLabel.style.color = "#94a3b8";
+        }
     }
 
     function fetchSimulationWindowsCount() {
@@ -237,9 +289,10 @@ document.addEventListener("DOMContentLoaded", function () {
         isReplaying = true;
         btnToggleSim.textContent = "⏸ Pause Replay";
         btnToggleSim.className = "btn btn-secondary";
-        simStatusLabel.textContent = "Replaying (2.5s per window)";
-        simStatusLabel.style.color = "#34d399";
+        updateStatusLabel();
 
+        // Advance immediately so user sees live updates right away, then repeat every 2.5s
+        stepNextWindow();
         replayTimer = setInterval(() => {
             stepNextWindow();
         }, REPLAY_INTERVAL_MS);
@@ -250,13 +303,24 @@ document.addEventListener("DOMContentLoaded", function () {
         clearInterval(replayTimer);
         btnToggleSim.textContent = "▶ Start Simulation Replay";
         btnToggleSim.className = "btn btn-primary";
-        simStatusLabel.textContent = "Paused";
-        simStatusLabel.style.color = "#94a3b8";
+        updateStatusLabel();
+    }
+
+    function resetSimulation() {
+        pauseSimulation();
+        evaluatedWindows.clear();
+        currentWindowIndex = 0;
+        updateStatusLabel();
+        fetchAndDisplayPrediction(0);
     }
 
     function stepNextWindow() {
         if (!totalWindows || totalWindows <= 0) return;
         currentWindowIndex = (currentWindowIndex + 1) % totalWindows;
+        if (currentWindowIndex === 0 && evaluatedWindows.size >= totalWindows) {
+            evaluatedWindows.clear();
+        }
+        updateStatusLabel();
         fetchAndDisplayPrediction(currentWindowIndex);
     }
 
@@ -316,8 +380,127 @@ document.addEventListener("DOMContentLoaded", function () {
                     const wristG = (s.wrist_acc_mag_mean / 64.0).toFixed(2);
                     snsAccMag.textContent = `Chest: ${s.chest_acc_mag_mean}g | Wrist: ${wristG}g (${s.wrist_acc_mag_mean} LSB)`;
                 }
+
+                // Update Live XAI Explanation for this window
+                if (data.xai) {
+                    renderWindowXAI(data);
+                } else {
+                    fetchXAISampleExplanation();
+                }
+
+                // Track evaluated window and update Empirical Comparison Table live
+                evaluatedWindows.set(data.window_index, {
+                    trueLabel: data.true_label,
+                    flPred: data.predicted_label,
+                    centPred: data.centralized_predicted_label || data.predicted_label
+                });
+                updateLiveComparisonUI(data);
+                updateStatusLabel();
             })
             .catch(err => console.error("Error fetching window prediction:", err));
+    }
+
+    function computeClassificationMetrics(records, predKey) {
+        const total = records.length;
+        if (total === 0) {
+            return { accuracy: 0, precisionMacro: 0, recallMacro: 0, f1Macro: 0, f1Weighted: 0 };
+        }
+
+        let correct = 0;
+        const labelSet = new Set();
+        records.forEach(r => {
+            if (r.trueLabel === r[predKey]) correct++;
+            labelSet.add(r.trueLabel);
+            labelSet.add(r[predKey]);
+        });
+
+        const labels = Array.from(labelSet);
+        let precSum = 0;
+        let recSum = 0;
+        let f1Sum = 0;
+        let f1WeightedSum = 0;
+
+        labels.forEach(cls => {
+            let tp = 0, fp = 0, fn = 0, support = 0;
+            records.forEach(r => {
+                const isTrue = r.trueLabel === cls;
+                const isPred = r[predKey] === cls;
+                if (isTrue) support++;
+                if (isTrue && isPred) tp++;
+                else if (!isTrue && isPred) fp++;
+                else if (isTrue && !isPred) fn++;
+            });
+
+            const prec = (tp + fp) > 0 ? tp / (tp + fp) : 0;
+            const rec = (tp + fn) > 0 ? tp / (tp + fn) : 0;
+            const f1 = (prec + rec) > 0 ? (2 * prec * rec) / (prec + rec) : 0;
+
+            precSum += prec;
+            recSum += rec;
+            f1Sum += f1;
+            f1WeightedSum += f1 * support;
+        });
+
+        const nLabels = labels.length || 1;
+        return {
+            accuracy: correct / total,
+            precisionMacro: precSum / nLabels,
+            recallMacro: recSum / nLabels,
+            f1Macro: f1Sum / nLabels,
+            f1Weighted: f1WeightedSum / total
+        };
+    }
+
+    function formatDeltaHtml(flVal, centVal, isPct) {
+        const diff = flVal - centVal;
+        const sign = diff >= 0 ? "+" : "";
+        const cls = diff >= 0 ? "text-success" : "text-danger";
+        if (isPct) {
+            return `<strong class="${cls}">${(flVal * 100).toFixed(2)}% (${sign}${(diff * 100).toFixed(2)}%)</strong>`;
+        }
+        return `<strong class="${cls}">${flVal.toFixed(4)} (${sign}${diff.toFixed(4)})</strong>`;
+    }
+
+    function updateLiveComparisonUI(latestData) {
+        const records = Array.from(evaluatedWindows.values());
+        const fl = computeClassificationMetrics(records, "flPred");
+        const cent = computeClassificationMetrics(records, "centPred");
+        const totalLabel = totalWindows > 0 ? totalWindows : 895;
+
+        if (perfLiveCount) {
+            perfLiveCount.textContent = `Live Replay: ${records.length} / ${totalLabel} windows evaluated`;
+        }
+        if (perfLastVerdict && latestData) {
+            const flOk = latestData.predicted_label === latestData.true_label;
+            const centPred = latestData.centralized_predicted_label || "--";
+            const centOk = centPred === latestData.true_label;
+            perfLastVerdict.innerHTML =
+                `Window <strong>${latestData.window_id}</strong> (True: <strong>${latestData.true_label}</strong>) · ` +
+                `FedAvg: <strong class="${flOk ? "text-success" : "text-danger"}">${latestData.predicted_label} ${flOk ? "✓" : "✗"}</strong> | ` +
+                `Centralized: <strong class="${centOk ? "text-success" : "text-danger"}">${centPred} ${centOk ? "✓" : "✗"}</strong>`;
+        }
+
+        // Update Top Metric Summary Cards with Live FedAvg Metrics
+        if (perfAccuracy) perfAccuracy.textContent = `${(fl.accuracy * 100).toFixed(2)}%`;
+        if (perfPrecision) perfPrecision.textContent = fl.precisionMacro.toFixed(4);
+        if (perfRecall) perfRecall.textContent = fl.recallMacro.toFixed(4);
+        if (perfF1) perfF1.textContent = fl.f1Macro.toFixed(4);
+
+        // Update Empirical Comparison Table Live Columns
+        if (tblLiveCentAcc) tblLiveCentAcc.textContent = `${(cent.accuracy * 100).toFixed(2)}%`;
+        if (tblLiveFlAcc) tblLiveFlAcc.innerHTML = formatDeltaHtml(fl.accuracy, cent.accuracy, true);
+
+        if (tblLiveCentPrec) tblLiveCentPrec.textContent = cent.precisionMacro.toFixed(4);
+        if (tblLiveFlPrec) tblLiveFlPrec.innerHTML = formatDeltaHtml(fl.precisionMacro, cent.precisionMacro, false);
+
+        if (tblLiveCentRec) tblLiveCentRec.textContent = cent.recallMacro.toFixed(4);
+        if (tblLiveFlRec) tblLiveFlRec.innerHTML = formatDeltaHtml(fl.recallMacro, cent.recallMacro, false);
+
+        if (tblLiveCentF1m) tblLiveCentF1m.textContent = cent.f1Macro.toFixed(4);
+        if (tblLiveFlF1m) tblLiveFlF1m.innerHTML = formatDeltaHtml(fl.f1Macro, cent.f1Macro, false);
+
+        if (tblLiveCentF1w) tblLiveCentF1w.textContent = cent.f1Weighted.toFixed(4);
+        if (tblLiveFlF1w) tblLiveFlF1w.innerHTML = formatDeltaHtml(fl.f1Weighted, cent.f1Weighted, false);
     }
 
     function setLabelStyle(element, labelName) {
@@ -361,35 +544,72 @@ document.addEventListener("DOMContentLoaded", function () {
             .catch(err => console.error("Error fetching SHAP importance:", err));
     }
 
+    function renderAttribList(ulElem, items, isPositive) {
+        if (!ulElem) return;
+        ulElem.innerHTML = "";
+        if (!items || items.length === 0) {
+            const li = document.createElement("li");
+            li.innerHTML = `<span class="xai-feature-raw">No significant ${isPositive ? "positive" : "negative"} contributors in this window</span>`;
+            ulElem.appendChild(li);
+            return;
+        }
+        items.forEach(item => {
+            const li = document.createElement("li");
+            const displayLabel = item.label || item.feature;
+            const sign = isPositive ? "+" : "";
+            const cls = isPositive ? "pos-heading" : "neg-heading";
+            li.innerHTML =
+                `<div class="xai-feature-name">` +
+                `<span><strong>${displayLabel}</strong> = ${Number(item.feature_value).toFixed(3)}</span>` +
+                `<span class="xai-feature-raw">${item.feature}</span>` +
+                `</div>` +
+                `<span class="${cls}">${sign}${Number(item.shap_value).toFixed(4)}</span>`;
+            ulElem.appendChild(li);
+        });
+    }
+
+    function renderWindowXAI(data) {
+        const xai = data.xai;
+        if (!xai) return;
+
+        if (xaiWindowLabel) xaiWindowLabel.textContent = `${data.subject_id} · ${data.window_id}`;
+        if (xaiSampleTrue) xaiSampleTrue.textContent = data.true_label;
+        if (xaiSamplePred) {
+            xaiSamplePred.textContent = data.predicted_label;
+            setLabelStyle(xaiSamplePred, data.predicted_label);
+        }
+        if (xaiSampleConf) xaiSampleConf.textContent = `${Number(data.prediction_confidence).toFixed(1)}%`;
+        if (xaiSummaryText) xaiSummaryText.textContent = xai.summary || "";
+
+        if (xaiPosHeading) {
+            xaiPosHeading.textContent = `+ Positive Drivers (Increases ${data.predicted_label} Probability)`;
+        }
+        if (xaiNegHeading) {
+            xaiNegHeading.textContent = `- Negative Drivers (Decreases ${data.predicted_label} Probability)`;
+        }
+
+        renderAttribList(xaiPosList, xai.top_positive_features, true);
+        renderAttribList(xaiNegList, xai.top_negative_features, false);
+    }
+
     function fetchXAISampleExplanation() {
         fetch("/api/xai/sample_explanation")
             .then(res => res.json())
             .then(data => {
                 if (data.error) return;
 
-                xaiSampleTrue.textContent = data.true_label;
-                xaiSamplePred.textContent = data.predicted_label;
-                xaiSampleConf.textContent = `${(data.prediction_confidence * 100).toFixed(1)}%`;
-
-                // Render Positive Attributions
-                xaiPosList.innerHTML = "";
-                if (data.top_positive_attributions) {
-                    data.top_positive_attributions.forEach(item => {
-                        const li = document.createElement("li");
-                        li.innerHTML = `<span><strong>${item.feature}</strong> = ${item.feature_value.toFixed(3)}</span> <span class="pos-heading">+${item.shap_value.toFixed(4)}</span>`;
-                        xaiPosList.appendChild(li);
-                    });
+                if (xaiWindowLabel) xaiWindowLabel.textContent = `Subject ${data.subject_id} Sample`;
+                if (xaiSampleTrue) xaiSampleTrue.textContent = data.true_label;
+                if (xaiSamplePred) {
+                    xaiSamplePred.textContent = data.predicted_label;
+                    setLabelStyle(xaiSamplePred, data.predicted_label);
                 }
+                if (xaiSampleConf) xaiSampleConf.textContent = `${(data.prediction_confidence * 100).toFixed(1)}%`;
+                if (xaiPosHeading) xaiPosHeading.textContent = `+ Positive Drivers (Increases ${data.predicted_label} Probability)`;
+                if (xaiNegHeading) xaiNegHeading.textContent = `- Negative Drivers (Decreases ${data.predicted_label} Probability)`;
 
-                // Render Negative Attributions
-                xaiNegList.innerHTML = "";
-                if (data.top_negative_attributions) {
-                    data.top_negative_attributions.forEach(item => {
-                        const li = document.createElement("li");
-                        li.innerHTML = `<span><strong>${item.feature}</strong> = ${item.feature_value.toFixed(3)}</span> <span class="neg-heading">${item.shap_value.toFixed(4)}</span>`;
-                        xaiNegList.appendChild(li);
-                    });
-                }
+                renderAttribList(xaiPosList, data.top_positive_features || data.top_positive_attributions, true);
+                renderAttribList(xaiNegList, data.top_negative_features || data.top_negative_attributions, false);
             })
             .catch(err => console.error("Error fetching XAI sample explanation:", err));
     }
